@@ -1,20 +1,3 @@
-'''
-Author:     Sai Vignesh Golla
-LinkedIn:   https://www.linkedin.com/in/saivigneshgolla/
-
-Copyright (C) 2024 Sai Vignesh Golla
-
-License:    GNU Affero General Public License
-            https://www.gnu.org/licenses/agpl-3.0.en.html
-            
-GitHub:     https://github.com/GodsScion/Auto_job_applier_linkedIn
-
-Support me: https://github.com/sponsors/GodsScion
-
-version:    26.01.20.5.08
-'''
-
-
 # Imports
 import os
 import csv
@@ -33,7 +16,7 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support.select import Select
 from selenium.webdriver.remote.webelement import WebElement
-from selenium.common.exceptions import NoSuchElementException, ElementClickInterceptedException, NoSuchWindowException, ElementNotInteractableException, WebDriverException
+from selenium.common.exceptions import NoSuchElementException, ElementClickInterceptedException, NoSuchWindowException, ElementNotInteractableException, InvalidSessionIdException, WebDriverException
 
 from config.personals import *
 from config.questions import *
@@ -108,8 +91,13 @@ def is_logged_in_LN() -> bool:
     Function to check if user is logged-in in LinkedIn
     * Returns: `True` if user is logged-in or `False` if not
     '''
-    if driver.current_url == "https://www.linkedin.com/feed/": return True
-    if try_linkText(driver, "Sign in"): return False
+    current_url = driver.current_url or ""
+    if "linkedin.com/feed" in current_url:
+        return True
+    if "linkedin.com/jobs" in current_url and not try_linkText(driver, "Sign in"):
+        return True
+    if try_linkText(driver, "Sign in"):
+        return False
     if try_xp(driver, '//button[@type="submit" and contains(text(), "Sign in")]'):  return False
     if try_linkText(driver, "Join now"): return False
     print_lg("Didn't find Sign in link, so assuming user is logged in!")
@@ -124,26 +112,44 @@ def login_LN() -> None:
     * If both failed, asks user to login manually
     '''
     # Find the username and password fields and fill them with user credentials
-    driver.get("https://www.linkedin.com/login")
+    safe_get(driver, "https://www.linkedin.com/login", "LinkedIn login")
+    buffer(2)
     if username == "username@example.com" and password == "example_password":
         pyautogui.alert("User did not configure username and password in secrets.py, hence can't login automatically! Please login manually!", "Login Manually","Okay")
         print_lg("User did not configure username and password in secrets.py, hence can't login automatically! Please login manually!")
         manual_login_retry(is_logged_in_LN, 2)
         return
     try:
-        wait.until(EC.presence_of_element_located((By.LINK_TEXT, "Forgot password?")))
+        login_wait = WebDriverWait(driver, 20)
+        login_wait.until(
+            EC.presence_of_element_located(
+                (By.CSS_SELECTOR, "input#username, input#session_key, input#password, input#session_password")
+            )
+        )
         try:
-            text_input_by_ID(driver, "username", username, 1)
-        except Exception as e:
-            print_lg("Couldn't find username field.")
-            # print_lg(e)
+            text_input_by_ID(driver, "username", username, 5)
+        except Exception:
+            try:
+                text_input_by_ID(driver, "session_key", username, 5)
+            except Exception:
+                print_lg("Couldn't find username field.")
         try:
-            text_input_by_ID(driver, "password", password, 1)
-        except Exception as e:
-            print_lg("Couldn't find password field.")
-            # print_lg(e)
-        # Find the login submit button and click it
-        driver.find_element(By.XPATH, '//button[@type="submit" and contains(text(), "Sign in")]').click()
+            text_input_by_ID(driver, "password", password, 5)
+        except Exception:
+            try:
+                text_input_by_ID(driver, "session_password", password, 5)
+            except Exception:
+                print_lg("Couldn't find password field.")
+        for sign_in_xp in (
+            '//button[@type="submit" and contains(., "Sign in")]',
+            '//button[@data-litms-control-urn="login-submit"]',
+            '//button[@type="submit"]',
+        ):
+            try:
+                driver.find_element(By.XPATH, sign_in_xp).click()
+                break
+            except Exception:
+                continue
     except Exception as e1:
         try:
             profile_button = find_by_class(driver, "profile__details")
@@ -153,8 +159,7 @@ def login_LN() -> None:
             print_lg("Couldn't Login!")
 
     try:
-        # Wait until successful redirect, indicating successful login
-        wait.until(EC.url_to_be("https://www.linkedin.com/feed/")) # wait.until(EC.presence_of_element_located((By.XPATH, '//button[normalize-space(.)="Start a post"]')))
+        WebDriverWait(driver, 25).until(lambda d: "linkedin.com/feed" in (d.current_url or ""))
         return print_lg("Login successful!")
     except Exception as e:
         print_lg("Seems like login attempt failed! Possibly due to wrong credentials or already logged in! Try logging in manually!")
@@ -203,6 +208,35 @@ def set_search_location() -> None:
             print_lg("Failed to update search location, continuing with default location!", e)
 
 
+def click_filter_show_results() -> None:
+    '''Click Show results / Apply filters in LinkedIn Jobs filter drawer (UK UI labels vary).'''
+    buffer(0.5)
+    xpaths = (
+        '//div[@role="dialog"]//button[contains(translate(@aria-label, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"), "show results")]',
+        '//div[@role="dialog"]//button[contains(translate(@aria-label, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"), "apply current filters")]',
+        '//aside//button[contains(translate(@aria-label, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"), "show results")]',
+        '//div[@role="dialog"]//button[contains(normalize-space(.), "Show results")]',
+        '//button[normalize-space(.)="Show results"]',
+        '//div[@role="dialog"]//button[contains(@class, "artdeco-button--primary")]',
+        '//aside//button[contains(@class, "artdeco-button--primary")]',
+        '//button[contains(translate(@aria-label, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"), "apply current filters to show")]',
+    )
+    for xp in xpaths:
+        try:
+            btn = WebDriverWait(driver, 5).until(EC.element_to_be_clickable((By.XPATH, xp)))
+            scroll_to_view(driver, btn, True)
+            try:
+                btn.click()
+            except ElementClickInterceptedException:
+                driver.execute_script("arguments[0].click();", btn)
+            buffer(click_gap)
+            print_lg("Clicked filter Show results.")
+            return
+        except Exception:
+            continue
+    raise NoSuchElementException("Could not find Show results button in All filters panel.")
+
+
 def apply_filters() -> None:
     '''
     Function to apply job search filters
@@ -248,8 +282,8 @@ def apply_filters() -> None:
         multi_sel_noWait(driver, commitments)
         if benefits or commitments: buffer(recommended_wait)
 
-        show_results_button: WebElement = driver.find_element(By.XPATH, '//button[contains(translate(@aria-label, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"), "apply current filters to show")]')
-        show_results_button.click()
+        click_filter_show_results()
+        dismiss_blocking_overlays(driver)
 
         global pause_after_filters
         if pause_after_filters and "Turn off Pause after search" == pyautogui.confirm("These are your configured search results and filter. It is safe to change them while this dialog is open, any changes later could result in errors and skipping this search run.", "Please check your results", ["Turn off Pause after search", "Look's good, Continue"]):
@@ -257,7 +291,11 @@ def apply_filters() -> None:
 
     except Exception as e:
         print_lg("Setting the preferences failed!")
-        pyautogui.confirm(f"Faced error while applying filters. Please make sure correct filters are selected, click on show results and click on any button of this dialog, I know it sucks. Can't turn off Pause after search when error occurs! ERROR: {e}", ["Doesn't look good, but Continue XD", "Look's good, Continue"])
+        pyautogui.confirm(
+            text=f"Faced error while applying filters. Please make sure correct filters are selected, click on show results and click on any button of this dialog, I know it sucks. Can't turn off Pause after search when error occurs! ERROR: {e}",
+            title="Filter error",
+            buttons=("Doesn't look good, but Continue XD", "Look's good, Continue"),
+        )
         # print_lg(e)
 
 
@@ -317,13 +355,11 @@ def get_job_main_details(job: WebElement, blacklisted_companies: set, rejected_j
             skip = True
             print_lg(f'Already applied to "{title} | {company}" job. Job ID: {job_id}!')
     except: pass
-    try: 
-        if not skip: job_details_button.click()
-    except Exception as e:
-        print_lg(f'Failed to click "{title} | {company}" job on details button. Job ID: {job_id}!') 
-        # print_lg(e)
-        discard_job()
-        job_details_button.click() # To pass the error outside
+    if not skip:
+        if not safe_click(driver, job_details_button, True):
+            print_lg(f'Job card click blocked, opening job page directly. Job ID: {job_id}')
+            safe_get(driver, f"https://www.linkedin.com/jobs/view/{job_id}", f"job {job_id}")
+            buffer(click_gap)
     buffer(click_gap)
     return (job_id,title,company,work_location,work_style,skip)
 
@@ -634,7 +670,7 @@ def answer_questions(modal: WebElement, questions_list: set, work_location: str,
                 elif 'website' in label or 'blog' in label or 'portfolio' in label or 'link' in label: answer = website
                 elif 'scale of 1-10' in label: answer = confidence_level
                 elif 'headline' in label: answer = linkedin_headline
-                elif ('hear' in label or 'come across' in label) and 'this' in label and ('job' in label or 'position' in label): answer = "https://github.com/GodsScion/Auto_job_applier_linkedIn"
+                elif ('hear' in label or 'come across' in label) and 'this' in label and ('job' in label or 'position' in label): answer = author_repo
                 elif 'state' in label or 'province' in label: answer = state
                 elif 'zip' in label or 'postal' in label or 'code' in label: answer = zipcode
                 elif 'country' in label: answer = country
@@ -761,7 +797,7 @@ def external_apply(pagination_element: WebElement, job_id: str, job_link: str, r
         try:
             if "exceeded the daily application limit" in driver.find_element(By.CLASS_NAME, "artdeco-inline-feedback__message").text: dailyEasyApplyLimitReached = True
         except: pass
-        print_lg("Easy apply failed I guess!")
+        print_lg("Easy Apply only mode: could not open apply modal for this job, moving on.")
         if pagination_element != None: return True, application_link, tabs_count
     try:
         wait.until(EC.element_to_be_clickable((By.XPATH, ".//button[contains(@class,'jobs-apply-button') and contains(@class, 'artdeco-button--3')]"))).click() # './/button[contains(span, "Apply") and not(span[contains(@class, "disabled")])]'
@@ -873,7 +909,7 @@ def apply_to_jobs(search_terms: list[str]) -> None:
 
     if randomize_search_order:  shuffle(search_terms)
     for searchTerm in search_terms:
-        driver.get(f"https://www.linkedin.com/jobs/search/?keywords={searchTerm}")
+        safe_get(driver, f"https://www.linkedin.com/jobs/search/?keywords={searchTerm}", f"jobs search ({searchTerm})")
         print_lg("\n________________________________________________________________________________________________________________________\n")
         print_lg(f'\n>>>> Now searching for "{searchTerm}" <<<<\n\n')
 
@@ -896,6 +932,7 @@ def apply_to_jobs(search_terms: list[str]) -> None:
                     if keep_screen_awake: pyautogui.press('shiftright')
                     if current_count >= switch_number: break
                     print_lg("\n-@-\n")
+                    dismiss_blocking_overlays(driver)
 
                     job_id,title,company,work_location,work_style,skip = get_job_main_details(job, blacklisted_companies, rejected_jobs)
                     
@@ -1001,45 +1038,18 @@ def apply_to_jobs(search_terms: list[str]) -> None:
                         ##<
 
                     uploaded = False
-                    # Case 1: Easy Apply Button
-                    # First try the classic button with "Easy" in aria-label
-                    is_easy_apply = try_xp(driver, ".//button[contains(@class,'jobs-apply-button') and contains(@class, 'artdeco-button--3') and contains(@aria-label, 'Easy')]")
-                    # Fallback 1: check if apply link contains Easy Apply URL pattern
-                    if not is_easy_apply:
-                        try:
-                            apply_link_el = driver.find_element(By.XPATH, ".//a[contains(@href, 'openSDUIApplyFlow=true')]")
-                            if apply_link_el:
-                                apply_link_el.click()
-                                is_easy_apply = True
-                                print_lg("Detected Easy Apply via URL pattern (openSDUIApplyFlow)")
-                        except:
-                            pass
-                    # Fallback 2: click any Apply button and check if Easy Apply modal appears
-                    if not is_easy_apply:
-                        try:
-                            apply_btn = driver.find_element(By.XPATH, ".//button[contains(@class,'jobs-apply-button')]")
-                            if apply_btn:
-                                tabs_before = len(driver.window_handles)
-                                apply_btn.click()
-                                buffer(click_gap)
-                                tabs_after = len(driver.window_handles)
-                                if tabs_after > tabs_before:
-                                    # New tab opened — external apply, close it and go back
-                                    driver.switch_to.window(driver.window_handles[-1])
-                                    if close_tabs and driver.current_window_handle != linkedIn_tab: driver.close()
-                                    driver.switch_to.window(linkedIn_tab)
-                                    print_lg("External apply detected via new tab, skipping")
-                                else:
-                                    try:
-                                        find_by_class(driver, "jobs-easy-apply-modal")
-                                        is_easy_apply = True
-                                        print_lg("Detected Easy Apply via modal appearance after click")
-                                    except:
-                                        # Modal didn't appear — dismiss
-                                        try: actions.send_keys(Keys.ESCAPE).perform()
-                                        except: pass
-                        except:
-                            pass
+                    # Case 1: Easy Apply (UK / new LinkedIn UI — multiple selectors)
+                    try:
+                        WebDriverWait(driver, 12).until(
+                            EC.presence_of_element_located((
+                                By.XPATH,
+                                "//button[contains(@class,'jobs-apply-button') or contains(@aria-label,'Easy Apply')]",
+                            ))
+                        )
+                    except Exception:
+                        print_lg("Apply button not visible yet on job details panel.")
+                    print_lg(f'Attempting Easy Apply for "{title}" | {company}...')
+                    is_easy_apply = click_easy_apply(driver)
                     if is_easy_apply:
                         try: 
                             try:
@@ -1107,7 +1117,8 @@ def apply_to_jobs(search_terms: list[str]) -> None:
                             discard_job()
                             continue
                     else:
-                        # Case 2: Apply externally
+                        # Case 2: Apply externally (skipped when easy_apply_only)
+                        print_lg(f'No Easy Apply modal for "{title}" — skipping or external only.')
                         skip, application_link, tabs_count = external_apply(pagination_element, job_id, job_link, resume, date_listed, application_link, screenshot_name)
                         if dailyEasyApplyLimitReached:
                             print_lg("\n###############  Daily application limit for Easy Apply is reached!  ###############\n")
@@ -1136,9 +1147,12 @@ def apply_to_jobs(search_terms: list[str]) -> None:
                     print_lg(f"\n>-> Didn't find Page {current_page+1}. Probably at the end page of results!\n")
                     break
 
-        except (NoSuchWindowException, WebDriverException) as e:
+        except (NoSuchWindowException, InvalidSessionIdException) as e:
             print_lg("Browser window closed or session is invalid. Ending application process.", e)
             raise e # Re-raise to be caught by main
+        except ElementClickInterceptedException as e:
+            print_lg("Click was blocked by the page UI. Skipping remaining jobs on this page.", e)
+            break
         except Exception as e:
             print_lg("Failed to find Job listings!")
             critical_error_log("In Applier", e)
@@ -1172,7 +1186,11 @@ chatGPT_tab = False
 linkedIn_tab = False
 
 def main() -> None:
-    pyautogui.alert("Please consider sponsoring this project at:\n\nhttps://github.com/sponsors/GodsScion\n\n", "Support the project", "Okay")
+    pyautogui.alert(
+        f"LinkedIn Auto Apply\n\n{author_name}\nGitHub: {author_github}\nLinkedIn: {author_linkedin}",
+        author_name,
+        "Okay",
+    )
     total_runs = 1
     try:
         global linkedIn_tab, tabs_count, useNewResume, aiClient
@@ -1185,7 +1203,7 @@ def main() -> None:
         
         # Login to LinkedIn
         tabs_count = len(driver.window_handles)
-        driver.get("https://www.linkedin.com/login")
+        safe_get(driver, "https://www.linkedin.com/login", "LinkedIn login")
         if not is_logged_in_LN(): login_LN()
         
         linkedIn_tab = driver.current_window_handle
@@ -1236,11 +1254,25 @@ def main() -> None:
                 break
         
 
-    except (NoSuchWindowException, WebDriverException) as e:
+    except (NoSuchWindowException, InvalidSessionIdException) as e:
         print_lg("Browser window closed or session is invalid. Exiting.", e)
     except Exception as e:
         critical_error_log("In Applier Main", e)
-        pyautogui.alert(e,alert_title)
+        err = str(e)
+        if "Read timed out" in err or "HTTPConnectionPool" in err:
+            pyautogui.alert(
+                "Chrome stopped responding for over 2 minutes.\n\n"
+                "Usually this means LinkedIn was still loading, or you need to complete captcha/login in the browser.\n\n"
+                "Try:\n"
+                "1. Run again and complete any LinkedIn security check in Chrome\n"
+                "2. Close extra tabs and other Chrome windows\n"
+                "3. In config/settings.py set stealth_mode = False if it keeps happening\n"
+                "4. Use a stable internet connection\n\n"
+                f"Details: {err}",
+                alert_title,
+            )
+        else:
+            pyautogui.alert(e, alert_title)
     finally:
         summary = "Total runs: {}\nJobs Easy Applied: {}\nExternal job links collected: {}\nTotal applied or collected: {}\nFailed jobs: {}\nIrrelevant jobs skipped: {}\n".format(total_runs,easy_applied_count,external_jobs_count,easy_applied_count + external_jobs_count,failed_count,skip_count)
         print_lg(summary)
@@ -1253,10 +1285,10 @@ def main() -> None:
         print_lg("Irrelevant jobs skipped:        {}\n".format(skip_count))
         if randomly_answered_questions: print_lg("\n\nQuestions randomly answered:\n  {}  \n\n".format(";\n".join(str(question) for question in randomly_answered_questions)))
         quotes = choice([
-            "Never quit. You're one step closer than before. - Sai Vignesh Golla", 
-            "All the best with your future interviews, you've got this. - Sai Vignesh Golla", 
-            "Keep up with the progress. You got this. - Sai Vignesh Golla", 
-            "If you're tired, learn to take rest but never give up. - Sai Vignesh Golla",
+            f"Never quit. You're one step closer than before. - {author_name}", 
+            f"All the best with your future interviews, you've got this. - {author_name}", 
+            f"Keep up with the progress. You got this. - {author_name}", 
+            f"If you're tired, learn to take rest but never give up. - {author_name}",
             "Success is not final, failure is not fatal, It is the courage to continue that counts. - Winston Churchill (Not a sponsor)",
             "Believe in yourself and all that you are. Know that there is something inside you that is greater than any obstacle. - Christian D. Larson (Not a sponsor)",
             "Every job is a self-portrait of the person who does it. Autograph your work with excellence. - Jessica Guidobono (Not a sponsor)",
@@ -1266,13 +1298,12 @@ def main() -> None:
             "Obstacles are those frightful things you see when you take your eyes off your goal. - Henry Ford (Not a sponsor)",
             "The only limit to our realization of tomorrow will be our doubts of today. - Franklin D. Roosevelt (Not a sponsor)",
             ])
-        sponsors = "Be the first to have your name here!"
         timeSaved = (easy_applied_count * 80) + (external_jobs_count * 20) + (skip_count * 10)
         timeSavedMsg = ""
         if timeSaved > 0:
             timeSaved += 60
-            timeSavedMsg = f"In this run, you saved approx {round(timeSaved/60)} mins ({timeSaved} secs), please consider supporting the project."
-        msg = f"{quotes}\n\n\n{timeSavedMsg}\nYou can also get your quote and name shown here, or prioritize your bug reports by supporting the project at:\n\nhttps://github.com/sponsors/GodsScion\n\n\nSummary:\n{summary}\n\n\nBest regards,\nSai Vignesh Golla\nhttps://www.linkedin.com/in/saivigneshgolla/\n\nTop Sponsors:\n{sponsors}"
+            timeSavedMsg = f"In this run, you saved approx {round(timeSaved/60)} mins ({timeSaved} secs)."
+        msg = f"{quotes}\n\n\n{timeSavedMsg}\n\nSummary:\n{summary}\n\n\nBest regards,\n{author_name}\n{author_github}\n{author_linkedin}"
         pyautogui.alert(msg, "Exiting..")
         print_lg(msg,"Closing the browser...")
         if tabs_count >= 10:

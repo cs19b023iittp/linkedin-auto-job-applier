@@ -1,0 +1,16 @@
+# Copy this file to personals.py and fill in your details. Do NOT commit personals.py to GitHub.
+
+first_name = "Your"
+middle_name = ""
+last_name = "Name"
+phone_number = "07000000000"
+current_city = "Birmingham"
+street = "Your street"
+state = "England"
+zipcode = "B67 5RS"
+country = "United Kingdom"
+
+ethnicity = "Decline"
+gender = "Male"
+disability_status = "Decline"
+veteran_status = "Decline"

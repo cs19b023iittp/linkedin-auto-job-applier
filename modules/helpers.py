@@ -1,20 +1,3 @@
-'''
-Author:     Sai Vignesh Golla
-LinkedIn:   https://www.linkedin.com/in/saivigneshgolla/
-
-Copyright (C) 2024 Sai Vignesh Golla
-
-License:    GNU Affero General Public License
-            https://www.gnu.org/licenses/agpl-3.0.en.html
-            
-GitHub:     https://github.com/GodsScion/Auto_job_applier_linkedIn
-
-Support me: https://github.com/sponsors/GodsScion
-
-version:    26.01.20.5.08
-'''
-
-
 # Imports
 
 import os
@@ -28,7 +11,7 @@ from datetime import datetime, timedelta
 from pyautogui import alert
 from pprint import pprint
 
-from config.settings import logs_folder_path
+from config.settings import logs_folder_path, write_logs_to_file
 
 
 
@@ -61,7 +44,7 @@ def get_default_temp_profile() -> str:
     # Thanks to https://github.com/vinodbavage31 for suggestion!
     home = pathlib.Path.home()
     if sys.platform.startswith('win'):
-        return "--user-data-dir=C:\\temp\\auto-job-apply-profile"
+        return r"C:\temp\auto-job-apply-profile"
     elif sys.platform.startswith('linux'):
         return str(home / ".auto-job-apply-profile")
     return str(home / "Library" / "Application Support" / "Google" / "Chrome" / "auto-job-apply-profile")
@@ -133,19 +116,56 @@ __logs_file_path = get_log_path()
 def print_lg(*msgs: str | dict, end: str = "\n", pretty: bool = False, flush: bool = False, from_critical: bool = False) -> None:
     '''
     Function to log and print. **Note that, `end` and `flush` parameters are ignored if `pretty = True`**
+    Set write_logs_to_file = False in config/settings.py to skip logs/log.txt (no file lock popups).
     '''
     try:
         for message in msgs:
             pprint(message) if pretty else print(message, end=end, flush=flush)
-            with open(__logs_file_path, 'a+', encoding="utf-8") as file:
-                file.write(str(message) + end)
+            if write_logs_to_file:
+                with open(__logs_file_path, 'a', encoding="utf-8") as file:
+                    file.write(str(message) + end)
     except Exception as e:
-        trail = f'Skipped saving this message: "{message}" to log.txt!' if from_critical else "We'll try one more time to log..."
-        alert(f"log.txt in {logs_folder_path} is open or is occupied by another program! Please close it! {trail}", "Failed Logging")
-        if not from_critical:
-            critical_error_log("Log.txt is open or is occupied by another program!", e)
+        if write_logs_to_file and not from_critical:
+            print(f"print_lg: could not write log file: {e}", file=sys.stderr, flush=True)
 #>
 
+
+def configure_driver_timeouts(driver, page_load_seconds: int = 90, script_seconds: int = 60, command_seconds: int = 300) -> None:
+    '''Limit how long Selenium waits on slow/hung Chrome (avoids 120s read timeout crash).'''
+    try:
+        from selenium.webdriver.remote.remote_connection import RemoteConnection
+        RemoteConnection.set_timeout(command_seconds)
+    except Exception:
+        pass
+    try:
+        driver.set_page_load_timeout(page_load_seconds)
+        driver.set_script_timeout(script_seconds)
+    except Exception:
+        pass
+
+def safe_get(driver, url: str, label: str = "page") -> bool:
+    '''Navigate to URL; stop loading and continue if the page hangs.'''
+    from selenium.common.exceptions import TimeoutException, WebDriverException
+    try:
+        driver.get(url)
+        return True
+    except TimeoutException:
+        print_lg(f"Page load timed out ({label}). Continuing anyway...")
+        try:
+            driver.execute_script("window.stop();")
+        except Exception:
+            pass
+        return True
+    except WebDriverException as e:
+        msg = str(e).lower()
+        if "timeout" in msg or "timed out" in msg:
+            print_lg(f"Navigation timed out ({label}). Continuing if the tab is open...")
+            try:
+                driver.execute_script("window.stop();")
+            except Exception:
+                pass
+            return True
+        raise
 
 def buffer(speed: int=0) -> None:
     '''
