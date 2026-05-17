@@ -7,15 +7,15 @@ first_name = "KUTHADI" # Your first name in quotes Eg: "John"
 middle_name = "PRADEEP" # Your middle name in quotes Eg: "James", or ""
 last_name = "DAS" # Your last name in quotes Eg: "Smith"
 # Phone number (required), make sure it's valid — use your full UK mobile including leading 0.
-phone_number = "07352701895" # Replace with your real number; must be at least 10 characters.
+phone_number = "0789087689" # Replace with your real number; must be at least 10 characters.
 
 # What is your current city?
 current_city = "Birmingham" # e.g. "Birmingham", or "" to prefer the job listing location when the form allows.
 
 # Address — many UK forms ask for line, city, postcode, country.
-street = "1B,BEAKES ROAD"
+street = "1s,BEAKES ROAD"
 state = "England"
-zipcode = "B67 5RS"  # Your UK postcode
+zipcode = "B67 5TS"  # Your UK postcode
 country = "United Kingdom"
 
 ## US Equal Opportunity questions
