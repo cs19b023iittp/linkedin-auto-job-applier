@@ -1,8 +1,8 @@
 ###################################################### CONFIGURE YOUR TOOLS HERE ######################################################
 
 # Login Credentials for LinkedIn (Optional)
-username = "cs19b023@iittp.ac.in" # Enter your username in the quotes
-password = "CS6141203" # Enter your password in the quotes
+username = "pradeepdas@iitpp.ac.in" # Enter your username in the quotes
+password = "Cc657382" # Enter your password in the quotes
 
 ## Artificial Intelligence (Beta Not-Recommended)
 # Use AI
